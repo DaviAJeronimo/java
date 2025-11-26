@@ -1,0 +1,245 @@
+// Maratona Java (DevDojo) - Código exemplo que reúne conceitos-chave
+// Este arquivo é um "tour" pelos principais tópicos: básicos, POO, coleções,
+// streams, concorrência, padrões de projeto, persistência (exemplo), testes (exemplo),
+// e um esboço de API REST (sem dependências externas). Use como referência e ponto de partida.
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+import java.util.stream.*;
+import java.sql.*; // apenas exemplo de uso (JDBC)
+
+// ------------------------- MODELS (POJOs) -------------------------
+class User {
+    private final UUID id;
+    private String name;
+    private String email;
+
+    public User(String name, String email) {
+        this.id = UUID.randomUUID();
+        this.name = name;
+        this.email = email;
+    }
+
+    // getters / setters
+    public UUID getId() { return id; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    @Override
+    public String toString() { return "User{" + "id=" + id + ", name='" + name + '\'' + ", email='" + email + '\'' + '}'; }
+}
+
+// Imutabilidade e Builder pattern (Padrão Builder)
+final class Product {
+    private final String sku;
+    private final String name;
+    private final double price;
+
+    private Product(Builder b) {
+        this.sku = b.sku;
+        this.name = b.name;
+        this.price = b.price;
+    }
+
+    public static class Builder {
+        private final String sku;
+        private String name = "unnamed";
+        private double price = 0.0;
+
+        public Builder(String sku) { this.sku = sku; }
+        public Builder name(String name) { this.name = name; return this; }
+        public Builder price(double price) { this.price = price; return this; }
+        public Product build() { return new Product(this); }
+    }
+
+    public String getSku() { return sku; }
+    public String getName() { return name; }
+    public double getPrice() { return price; }
+    @Override
+    public String toString() { return String.format("Product[sku=%s,name=%s,price=%.2f]", sku, name, price); }
+}
+
+// ------------------------- REPOSITORY (in-memory) -------------------------
+class InMemoryRepo<T, ID> {
+    private final Map<ID, T> store = new ConcurrentHashMap<>();
+
+    public void save(ID id, T entity) { store.put(id, entity); }
+    public Optional<T> findById(ID id) { return Optional.ofNullable(store.get(id)); }
+    public Collection<T> findAll() { return Collections.unmodifiableCollection(store.values()); }
+    public void delete(ID id) { store.remove(id); }
+}
+
+// ------------------------- SERVICE LAYER -------------------------
+class UserService {
+    private final InMemoryRepo<User, UUID> repo = new InMemoryRepo<>();
+
+    public User createUser(String name, String email) {
+        User u = new User(name, email);
+        repo.save(u.getId(), u);
+        return u;
+    }
+
+    public List<User> searchByName(String partial) {
+        return repo.findAll().stream()
+            .filter(u -> u.getName().toLowerCase().contains(partial.toLowerCase()))
+            .collect(Collectors.toList());
+    }
+}
+
+// ------------------------- STREAMS & COLLECTIONS EXAMPLES -------------------------
+class CollectionsExamples {
+    public static double averagePrice(List<Product> products) {
+        return products.stream().mapToDouble(Product::getPrice).average().orElse(0.0);
+    }
+
+    public static Map<String, List<Product>> groupByName(List<Product> products) {
+        return products.stream().collect(Collectors.groupingBy(Product::getName));
+    }
+}
+
+// ------------------------- CONCURRENCY (Threads, ExecutorService) -------------------------
+class ConcurrencyExamples {
+    // Runnable + Thread
+    public static void runSimpleThread() throws InterruptedException {
+        Thread t = new Thread(() -> {
+            System.out.println("[Thread] Executando tarefa simples em: " + Thread.currentThread().getName());
+        });
+        t.start();
+        t.join();
+    }
+
+    // ExecutorService + Callable + Future
+    public static void runWithExecutor() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        List<Callable<Integer>> tasks = IntStream.range(0, 6)
+            .mapToObj(i -> (Callable<Integer>) () -> {
+                TimeUnit.MILLISECONDS.sleep(200);
+                System.out.println("task " + i + " rodando em " + Thread.currentThread().getName());
+                return i * i;
+            })
+            .collect(Collectors.toList());
+
+        List<Future<Integer>> results = pool.invokeAll(tasks);
+        for (Future<Integer> f : results) {
+            System.out.println("resultado: " + f.get());
+        }
+        pool.shutdown();
+    }
+}
+
+// ------------------------- JDBC (exemplo ilustrativo) -------------------------
+class JdbcExample {
+    // Nota: este método é apenas ilustrativo. Para rodar, adicione driver JDBC e configure URL/credenciais.
+    public static void exampleQuery() {
+        String url = "jdbc:postgresql://localhost:5432/devdojo";
+        String user = "postgres";
+        String pass = "postgres";
+        String sql = "SELECT id, name, email FROM users LIMIT 10";
+
+        try (Connection conn = DriverManager.getConnection(url, user, pass);
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            while (rs.next()) {
+                System.out.println(rs.getString("name") + " <" + rs.getString("email") + ">");
+            }
+        } catch (SQLException e) {
+            System.err.println("JDBC error: " + e.getMessage());
+        }
+    }
+}
+
+// ------------------------- DESIGN PATTERN: Singleton -------------------------
+class Config {
+    private static volatile Config INSTANCE;
+    private final Properties properties = new Properties();
+
+    private Config() {
+        properties.setProperty("app.name", "MaratonaApp");
+    }
+
+    public static Config getInstance() {
+        if (INSTANCE == null) {
+            synchronized (Config.class) {
+                if (INSTANCE == null) INSTANCE = new Config();
+            }
+        }
+        return INSTANCE;
+    }
+
+    public String get(String key) { return properties.getProperty(key); }
+}
+
+// ------------------------- SIMPLE "REST" CONTROLLER (esboço sem Spring) -------------------------
+// Este é um esboço que mostra separação de camadas. Para uma API real, use Spring Boot (ex.: @RestController).
+class UserController {
+    private final UserService service = new UserService();
+
+    public User handleCreate(Map<String, String> payload) {
+        String name = payload.get("name");
+        String email = payload.get("email");
+        return service.createUser(name, email);
+    }
+
+    public List<User> handleSearch(String q) {
+        return service.searchByName(q);
+    }
+}
+
+// ------------------------- MAIN: demonstração ------------------------------------------------
+public class MaratonaJavaResumoExample {
+    public static void main(String[] args) throws Exception {
+        System.out.println("=== Maratona Java - Exemplo Consolidado ===");
+
+        // POO / Repositório / Service
+        UserController ctrl = new UserController();
+        User u1 = ctrl.handleCreate(Map.of("name", "Alice", "email", "alice@example.com"));
+        User u2 = ctrl.handleCreate(Map.of("name", "Bob", "email", "bob@example.com"));
+        System.out.println("Criados: " + u1 + ", " + u2);
+
+        // Builder / Product
+        Product p1 = new Product.Builder("SKU-1").name("Caneta").price(2.5).build();
+        Product p2 = new Product.Builder("SKU-2").name("Caderno").price(18.0).build();
+        List<Product> produtos = List.of(p1, p2);
+        System.out.println("avg price: " + CollectionsExamples.averagePrice(produtos));
+
+        // Streams complex: map -> filter -> collect
+        List<String> names = List.of("Ana", "Bruno", "Carlos", "Alice");
+        List<String> filtered = names.stream().filter(n -> n.startsWith("A")).sorted().collect(Collectors.toList());
+        System.out.println("filtered names: " + filtered);
+
+        // Concurrency
+        ConcurrencyExamples.runSimpleThread();
+        ConcurrencyExamples.runWithExecutor();
+
+        // Singleton usage
+        System.out.println("App name from config: " + Config.getInstance().get("app.name"));
+
+        // JDBC example (comentado a execução real)
+        System.out.println("(JDBC example omitted - see JdbcExample.exampleQuery())");
+
+        // Patterns and testing hints (see comments below)
+        System.out.println("Para testes unitários: escreva testes JUnit para UserService, CollectionsExamples e ConcurrencyExamples.");
+    }
+}
+
+/*
+NOTAS e MAPA de tópicos abordados (correspondência com a playlist DevDojo):
+- Conceitos básicos: tipos primitivos, strings, operadores -> (mostrar usando o Main + POJO simples)
+- POO: classes, encapsulamento, getters/setters, construtores, imutabilidade -> User, Product
+- Coleções: List, Set, Map, ConcurrentHashMap (InMemoryRepo)
+- Streams & Lambda: CollectionsExamples, uso de map/filter/collect
+- Concurrency: Threads, Runnable, Callable, ExecutorService (ConcurrencyExamples)
+- JDBC: JdbcExample (exemplo de conexão; configurar driver/URL separadamente)
+- Design Patterns: Builder (Product), Singleton (Config)
+- Arquitetura: Controller/Service/Repository (UserController, UserService, InMemoryRepo)
+- Testes: escrever JUnit 5 para UserService; usar Mockito para mockar repositórios
+- Spring Boot / APIs REST: aqui há apenas um esboço; para produção converta UserController em @RestController
+
+Sugestões de próximos passos:
+- Transformar o projeto em um Maven/Gradle multi-module com módulos: core, persistence, web, tests
+- Adicionar Spring Boot (starter-web, starter-data-jpa) e um banco H2 para exemplos executáveis
+- Escrever testes automatizados (JUnit & Mockito) e pipeline CI (GitHub Actions)
+*/
